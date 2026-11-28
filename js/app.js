@@ -7,8 +7,8 @@ const app = $('#app');
 
 /* ---------- Datos guardados en el dispositivo ---------- */
 const KEY = 'english-stars-v1';
-const blankUser = (name, level, avatar, course) => ({name, level, avatar, course, done:{}, drafts:{}, writings:[], days:[]});
-const defaults = () => ({v:2, users:[blankUser('Moira','ALL','🦊','4º ESO'), blankUser('Alejandra','B1+','🐼','2º ESO')], current:null, apiKey:'', pack:1, packs:[], generated:{}});
+const blankUser = (name, level, avatar) => ({name, level, avatar, done:{}, drafts:{}, writings:[], days:[]});
+const defaults = () => ({v:2, users:[blankUser('Moira','ALL','🦊'), blankUser('Alejandra','B1+','🐼')], current:null, apiKey:'', pack:1, packs:[], generated:{}});
 const LEVELS = ['B1','B1+','B2'];
 let db;
 try {
@@ -17,9 +17,10 @@ try {
   if (old && old.v !== 2) { // datos de la primera versión: se conserva el progreso
     db.v = 2;
     const d = defaults().users;
-    db.users.forEach((u,i) => { if (/^Hermana /.test(u.name)) u.name = d[i].name; u.level = d[i].level; u.course = d[i].course; });
+    db.users.forEach((u,i) => { if (/^Hermana /.test(u.name)) u.name = d[i].name; u.level = d[i].level; });
   }
 } catch (_) { db = defaults(); }
+db.users.forEach(u => delete u.course);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (_) { toast('No se ha podido guardar. Revisa que no estés en navegación privada.'); } };
 const user = () => db.users[db.current];
 
@@ -66,7 +67,7 @@ function profiles(){
   app.innerHTML = `<section class="welcome">
     <div class="logo">⭐</div><h1>English Stars</h1><p>¿Quién va a practicar hoy?</p>
     <div class="profiles">${db.users.map((u,i) => `<button class="profile p${i}" data-i="${i}">
-      <span class="avatar">${u.avatar}</span><b>${esc(u.name)}</b><small>${u.course} · ${levelName(u.level)}</small>
+      <span class="avatar">${u.avatar}</span><b>${esc(u.name)}</b><small>Nivel ${levelName(u.level)}</small>
       <small>⭐ ${totalStars(u)} · 🔥 ${streak(u)}</small></button>`).join('')}</div>
     <a class="link" href="#padres">⚙️ Zona de padres</a></section>`;
   $$('.profile').forEach(b => b.onclick = () => { db.current = +b.dataset.i; save(); go('inicio'); });
@@ -80,7 +81,7 @@ function home(){
   const week = [...Array(7)].map((_,i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i);
     return `<span class="day ${u.days.includes(today(d)) ? 'on' : ''}">${'DLMXJVS'[d.getDay()]}</span>`; }).join('');
   app.innerHTML = `${header('English Stars','perfiles')}<main>
-    <section class="hero"><div><h2>Hi, ${esc(u.name)}! 👋</h2><p>${u.course} · nivel ${levelName(u.level)}${db.pack > 1 ? ' · tanda ' + db.pack : ''}</p>
+    <section class="hero"><div><h2>Hi, ${esc(u.name)}! 👋</h2><p>Nivel ${levelName(u.level)}${db.pack > 1 ? ' · tanda ' + db.pack : ''}</p>
       <div class="week">${week}</div></div>
       <div class="stats"><div><b>⭐ ${totalStars(u)}</b><small>estrellas</small></div><div><b>🔥 ${streak(u)}</b><small>días seguidos</small></div></div></section>
     ${pick ? `<a class="challenge" href="#${pick.s}/${pick.it.id}"><span>🎯</span><div><small>Reto de hoy</small><b>${SKILLS[pick.s].title}: ${esc(pick.it.title)}</b></div><i>›</i></a>` : ''}
@@ -248,7 +249,9 @@ function writing(task){
       <textarea id="essay" rows="14" lang="en" spellcheck="false" autocorrect="off" autocapitalize="sentences" placeholder="Start writing here…">${esc(u.drafts[task.id] || '')}</textarea>
       <p class="hint">Se guarda solo. El corrector del teclado está desactivado a propósito: ¡practica tú!</p>
       <div class="actions"><button class="btn primary" id="check">${db.apiKey ? '🤖 Corregir con mi profe IA' : '✅ Corregir'}</button>
-      <button class="btn" id="share">📤 Enviar a un adulto</button></div></section><div id="fix" aria-live="polite"></div></div></main>`;
+      <button class="btn" id="gemini">✨ Copiar para Gemini</button>
+      <button class="btn" id="share">📤 Enviar a un adulto</button></div><div id="gem" hidden class="note partial"><p><b>Texto copiado.</b> Abre Gemini, mantén pulsado el cuadro de escribir, elige “Pegar” y envíalo.</p>
+      <a class="btn primary" target="_blank" rel="noopener" href="https://gemini.google.com/app">Abrir Gemini ↗</a></div></section><div id="fix" aria-live="polite"></div></div></main>`;
   const ta = $('#essay'), count = () => { const n = Correct.words(ta.value);
     $('#count').innerHTML = `<b class="${n >= task.min && n <= task.max + 15 ? 'good' : ''}">${n}</b> / ${task.min}-${task.max} palabras`; };
   const keep = () => { u.drafts[task.id] = ta.value; save(); count(); };
@@ -260,6 +263,11 @@ function writing(task){
     if (timer) { clearInterval(timer); timer = null; $('#clock').textContent = '⏱ Cronómetro'; return; }
     const t0 = Date.now(); const tick = () => { const s = (Date.now() - t0) / 1000 | 0; $('#clock').textContent = `⏱ ${s / 60 | 0}:${String(s % 60).padStart(2,'0')} · parar`; };
     tick(); timer = setInterval(tick, 1000); };
+  $('#gemini').onclick = async () => {
+    if (Correct.words(ta.value) < 5) return toast('Primero escribe tu texto.');
+    try { await navigator.clipboard.writeText(Correct.shareText(task, ta.value)); $('#gem').hidden = false; $('#gem').scrollIntoView({behavior:'smooth', block:'nearest'}); }
+    catch (_) { toast('No se ha podido copiar. Usa “Enviar a un adulto”.'); }
+  };
   $('#share').onclick = async () => {
     if (Correct.words(ta.value) < 5) return toast('Primero escribe tu texto.');
     const text = Correct.shareText(task, ta.value);
