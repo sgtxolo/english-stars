@@ -63,7 +63,7 @@ async function askClaude(apiKey, system, content, schema){
 }
 
 function writingPrompt(task, text){
-  return `Nivel: ${task.level === 'B1' ? 'B1 / B1+ (4º ESO)' : 'A2+ (2º ESO)'}\n` +
+  return `Nivel: ${task.level} (alumna de la ESO)\n` +
     `Tipo de texto: ${task.type}\nEnunciado: ${task.task}\nPuntos obligatorios: ${task.points.join('; ')}\n` +
     `Extensión pedida: ${task.min}-${task.max} palabras\n\n<texto_alumna>\n${text}\n</texto_alumna>`;
 }
@@ -71,7 +71,7 @@ function writingPrompt(task, text){
 const C = window.Correct = {};
 
 C.aiWriting = (apiKey, task, text) => askClaude(apiKey,
-  BASE + ' Puntúa de 0 a 5 con los cuatro criterios de Cambridge B1 Preliminary (Content, Communicative Achievement, Organisation, Language), ' +
+  BASE + ' Puntúa de 0 a 5 con los cuatro criterios de Cambridge adaptados al nivel indicado (Content, Communicative Achievement, Organisation, Language), ' +
   'exigiendo según su nivel y con honestidad. En "mistakes" incluye cada error real (cita el fragmento exacto, corrígelo y explica la regla). ' +
   'En "corrected_text" devuelve su texto corregido respetando sus ideas y su nivel, sin reescribirlo entero. En "next_steps" da 2 o 3 consejos concretos.',
   writingPrompt(task, text), WRITING_SCHEMA);
@@ -83,6 +83,31 @@ C.aiAnswers = (apiKey, exercise, source, items) => askClaude(apiKey,
   `<texto>\n${source}\n</texto>\n\n` + items.map((it,i) =>
     `Pregunta ${i+1}: ${it.q}\nRespuesta modelo: ${it.model}\n<respuesta_alumna>${it.answer || '(en blanco)'}</respuesta_alumna>`).join('\n\n') +
   `\n\nDevuelve una corrección por cada pregunta, numeradas del 1 al ${items.length}.`, ANSWERS_SCHEMA);
+
+/* Ejercicio nuevo de listening o reading */
+const MC = obj({question:str, correct:str, wrong1:str, wrong2:str, explanation_es:str});
+const OPEN = obj({question:str, model_answer:str, keywords:str});
+const base = {title:str, title_es:str, mc:arr(MC), open:arr(OPEN)};
+C.aiExercise = async (apiKey, skill, level, topic) => {
+  const listening = skill === 'listening';
+  const schema = obj(listening ? Object.assign({intro:str, speakers:arr(obj({name:str, gender:{type:'string', enum:['f','m']}})), lines:arr(obj({speaker:str, text:str}))}, base)
+    : Object.assign({paragraphs:arr(str)}, base));
+  const size = {'B1':listening ? '130-170' : '150-200', 'B1+':listening ? '170-220' : '190-240', 'B2':listening ? '200-260' : '230-300'}[level];
+  const r = await askClaude(apiKey,
+    'Creas ejercicios originales de comprensión en inglés para alumnas de la ESO, al estilo de los exámenes de Cambridge. Contenido apropiado para menores; no copies textos existentes.',
+    `Crea un ejercicio de ${skill} de nivel ${level} sobre: "${topic}". Extensión: ${size} palabras. ` +
+    (listening ? 'Un monólogo o un diálogo de una o dos personas, con frases naturales para leer en voz alta (escribe "Mr" y "Mrs" sin punto). "intro" es una frase en inglés que presenta el audio. ' : 'Entre 3 y 5 párrafos. ') +
+    'Incluye 3 preguntas tipo test (con explicación en español) y 2 abiertas, contestables solo con el texto. En "keywords" pon las ideas clave en minúsculas: grupos separados por ";" y sinónimos de cada grupo separados por "|".', schema);
+  if (!r.mc.length || !r.open.length || !(listening ? r.lines.length : r.paragraphs.length)) throw new Error('El ejercicio ha llegado incompleto. Inténtalo otra vez.');
+  const item = {level, title:r.title, es:r.title_es, mc:r.mc.map(q => [q.question, q.correct, q.wrong1, q.wrong2, q.explanation_es]),
+    open:r.open.map(q => [q.question, q.model_answer, q.keywords])};
+  if (listening) {
+    item.intro = r.intro; item.lines = r.lines.map(l => [l.speaker, l.text]);
+    item.speakers = Object.fromEntries(r.speakers.map(s => [s.name, s.gender]));
+    item.lines.forEach(l => { if (!item.speakers[l[0]]) item.speakers[l[0]] = 'f'; });
+  } else item.text = r.paragraphs;
+  return item;
+};
 
 /* Texto para compartir con un adulto y pegarlo en un asistente */
 C.shareText = (task, text) =>
@@ -131,7 +156,7 @@ C.analyse = (task, text) => {
 C.localAnswer = (answer, keys) => {
   const a = ' ' + answer.toLowerCase().replace(/’/g,"'") + ' ';
   if (!answer.trim()) return 'wrong';
-  const groups = keys.split(';').map(g => g.split('|').map(s => s.trim()).filter(Boolean));
+  const groups = keys.split(';').map(g => g.split('|').map(s => s.trim()).filter(Boolean)).filter(g => g.length);
   const hit = groups.filter(g => g.some(k => new RegExp('(^|[^a-z0-9])' + k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + (/\d$/.test(k) ? '(?![0-9])' : '')).test(a))).length;
   return hit === groups.length ? 'correct' : hit ? 'partial' : 'wrong';
 };

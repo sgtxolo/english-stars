@@ -7,10 +7,19 @@ const app = $('#app');
 
 /* ---------- Datos guardados en el dispositivo ---------- */
 const KEY = 'english-stars-v1';
-const blankUser = (name, level, avatar) => ({name, level, avatar, done:{}, drafts:{}, writings:[], days:[]});
-const defaults = () => ({users:[blankUser('Hermana mayor','B1','🦊'), blankUser('Hermana pequeña','A2','🐼')], current:null, apiKey:''});
+const blankUser = (name, level, avatar, course) => ({name, level, avatar, course, done:{}, drafts:{}, writings:[], days:[]});
+const defaults = () => ({v:2, users:[blankUser('Moira','ALL','🦊','4º ESO'), blankUser('Alejandra','B1+','🐼','2º ESO')], current:null, apiKey:'', pack:1, packs:[], generated:{}});
+const LEVELS = ['B1','B1+','B2'];
 let db;
-try { db = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY))); } catch (_) { db = defaults(); }
+try {
+  const old = JSON.parse(localStorage.getItem(KEY));
+  db = Object.assign(defaults(), old);
+  if (old && old.v !== 2) { // datos de la primera versión: se conserva el progreso
+    db.v = 2;
+    const d = defaults().users;
+    db.users.forEach((u,i) => { if (/^Hermana /.test(u.name)) u.name = d[i].name; u.level = d[i].level; u.course = d[i].course; });
+  }
+} catch (_) { db = defaults(); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (_) { toast('No se ha podido guardar. Revisa que no estés en navegación privada.'); } };
 const user = () => db.users[db.current];
 
@@ -39,11 +48,16 @@ function toast(msg){
 }
 const go = (hash) => { location.hash = hash; };
 const SKILLS = {
-  listening:{icon:'🎧', title:'Listening', es:'Escucha y responde', cls:'c-listen', data:() => window.LISTENING},
-  reading:{icon:'📖', title:'Reading', es:'Lee y comprende', cls:'c-read', data:() => window.READING},
-  writing:{icon:'✍️', title:'Writing', es:'Escribe y mejora', cls:'c-write', data:() => window.WRITING}
+  listening:{icon:'🎧', title:'Listening', es:'Escucha y responde', cls:'c-listen'},
+  reading:{icon:'📖', title:'Reading', es:'Lee y comprende', cls:'c-read'},
+  writing:{icon:'✍️', title:'Writing', es:'Escribe y mejora', cls:'c-write'}
 };
-const levelName = (l) => l === 'B1' ? 'B1 / B1+' : 'A2+';
+const levelName = (l) => l === 'ALL' ? 'B1 · B1+ · B2' : l;
+const matches = (item, level) => level === 'ALL' || item.level === level;
+/* Ejercicios de la tanda activa y búsqueda en todas */
+const base = (skill) => ({listening:window.LISTENING, reading:window.READING, writing:window.WRITING})[skill];
+const items = (skill) => { const p = db.packs.find(p => p.n === db.pack); return p ? p[skill] : base(skill).slice().sort((a,b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)); };
+const findItem = (skill, id) => [base(skill), ...db.packs.map(p => p[skill])].flat().find(x => x.id === id);
 const header = (title, back, cls='') => `<header class="bar ${cls}"><a class="back" href="#${back}" aria-label="Volver">‹</a><h1>${esc(title)}</h1>
   <a class="who" href="#perfiles" aria-label="Cambiar de perfil">${user() ? user().avatar : '👤'}</a></header>`;
 
@@ -52,7 +66,7 @@ function profiles(){
   app.innerHTML = `<section class="welcome">
     <div class="logo">⭐</div><h1>English Stars</h1><p>¿Quién va a practicar hoy?</p>
     <div class="profiles">${db.users.map((u,i) => `<button class="profile p${i}" data-i="${i}">
-      <span class="avatar">${u.avatar}</span><b>${esc(u.name)}</b><small>${u.level === 'B1' ? '4º ESO' : '2º ESO'} · ${levelName(u.level)}</small>
+      <span class="avatar">${u.avatar}</span><b>${esc(u.name)}</b><small>${u.course} · ${levelName(u.level)}</small>
       <small>⭐ ${totalStars(u)} · 🔥 ${streak(u)}</small></button>`).join('')}</div>
     <a class="link" href="#padres">⚙️ Zona de padres</a></section>`;
   $$('.profile').forEach(b => b.onclick = () => { db.current = +b.dataset.i; save(); go('inicio'); });
@@ -60,18 +74,18 @@ function profiles(){
 
 function home(){
   const u = user();
-  const pending = ['listening','reading','writing'].map(s => ({s, it:SKILLS[s].data().find(x => x.level === u.level && !u.done[x.id])})).filter(x => x.it);
+  const pending = ['listening','reading','writing'].map(s => ({s, it:items(s).find(x => matches(x, u.level) && !u.done[x.id])})).filter(x => x.it);
   const count = ['listening','reading','writing'].map(s => u.done ? Object.keys(u.done).filter(k => k[0] === s[0]).length : 0);
   const pick = pending.sort((a,b) => count['lrw'.indexOf(a.s[0])] - count['lrw'.indexOf(b.s[0])])[0];
   const week = [...Array(7)].map((_,i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i);
     return `<span class="day ${u.days.includes(today(d)) ? 'on' : ''}">${'DLMXJVS'[d.getDay()]}</span>`; }).join('');
   app.innerHTML = `${header('English Stars','perfiles')}<main>
-    <section class="hero"><div><h2>Hi, ${esc(u.name)}! 👋</h2><p>${u.level === 'B1' ? '4º ESO' : '2º ESO'} · nivel ${levelName(u.level)}</p>
+    <section class="hero"><div><h2>Hi, ${esc(u.name)}! 👋</h2><p>${u.course} · nivel ${levelName(u.level)}${db.pack > 1 ? ' · tanda ' + db.pack : ''}</p>
       <div class="week">${week}</div></div>
       <div class="stats"><div><b>⭐ ${totalStars(u)}</b><small>estrellas</small></div><div><b>🔥 ${streak(u)}</b><small>días seguidos</small></div></div></section>
     ${pick ? `<a class="challenge" href="#${pick.s}/${pick.it.id}"><span>🎯</span><div><small>Reto de hoy</small><b>${SKILLS[pick.s].title}: ${esc(pick.it.title)}</b></div><i>›</i></a>` : ''}
     <div class="grid">${Object.entries(SKILLS).map(([k,s]) => {
-      const mine = s.data().filter(x => x.level === u.level), done = mine.filter(x => u.done[x.id]).length;
+      const mine = items(k).filter(x => matches(x, u.level)), done = mine.filter(x => u.done[x.id]).length;
       return `<a class="card ${s.cls}" href="#${k}"><span class="big">${s.icon}</span><h3>${s.title}</h3><p>${s.es}</p>
         <div class="progress"><i style="width:${done / mine.length * 100}%"></i></div><small>${done} de ${mine.length} hechos</small></a>`; }).join('')}</div>
     <div class="grid two">
@@ -84,15 +98,19 @@ function list(skill){
   const s = SKILLS[skill], u = user();
   let level = sessionStorage.getItem('lvl-' + db.current) || u.level;
   const draw = () => {
+    const shown = items(skill).filter(x => matches(x, level));
     app.innerHTML = `${header(s.title,'inicio',s.cls)}<main>
-      <div class="tabs">${['A2','B1'].map(l => `<button data-l="${l}" class="${l === level ? 'on' : ''}">${levelName(l)}</button>`).join('')}</div>
-      <div class="items">${s.data().filter(x => x.level === level).map(x => `<a class="item" href="#${skill}/${x.id}">
-        <span class="ico">${x.icon}</span><div><b>${esc(x.title)}</b><small>${esc(x.es)}${x.type ? ' · ' + x.type : ''}</small></div>
-        <em class="${u.done[x.id] ? 'done' : ''}">${u.done[x.id] ? starRow(u.done[x.id].best) : 'Nuevo'}</em></a>`).join('')}</div>
+      ${db.packs.length ? `<select id="pack" aria-label="Tanda de ejercicios">${[1, ...db.packs.map(p => p.n)].map(n => `<option value="${n}" ${n === db.pack ? 'selected' : ''}>Tanda ${n}</option>`).join('')}</select>` : ''}
+      <div class="tabs">${['ALL', ...LEVELS].map(l => `<button data-l="${l}" class="${l === level ? 'on' : ''}">${l === 'ALL' ? 'Todos' : l}</button>`).join('')}</div>
+      <p class="hint">${shown.filter(x => u.done[x.id]).length} de ${shown.length} hechos</p>
+      <div class="items">${shown.map(x => { const g = db.generated[x.id]; return `<a class="item" href="#${skill}/${x.id}">
+        <span class="ico">${x.icon}</span><div><b>${esc(g ? g.title : x.title)}</b><small>${x.level} · ${esc(g ? g.es : x.es)}${x.type ? ' · ' + x.type : ''}</small></div>
+        <em class="${u.done[x.id] ? 'done' : ''}">${u.done[x.id] ? starRow(u.done[x.id].best) : 'Nuevo'}</em></a>`; }).join('')}</div>
       ${skill === 'writing' && u.writings.length ? `<h2 class="sec">📂 Mis redacciones corregidas</h2><div class="items">${u.writings.slice().reverse().map(w => `<details class="history">
         <summary>${esc(w.title)} <small>${esc(w.date)}${w.score != null ? ' · ' + w.score + '/20' : ''}</small></summary><p class="pre">${esc(w.text)}</p>
         ${w.corrected ? `<h4>Versión corregida</h4><p class="pre ok-box">${esc(w.corrected)}</p>` : ''}</details>`).join('')}</div>` : ''}</main>`;
     $$('.tabs button').forEach(b => b.onclick = () => { level = b.dataset.l; sessionStorage.setItem('lvl-' + db.current, level); draw(); });
+    if ($('#pack')) $('#pack').onchange = (e) => { db.pack = +e.target.value; save(); draw(); };
   };
   draw();
 }
@@ -309,13 +327,13 @@ function showBasic(out, text, checks, matches, aiError, ltError, pct){
 }
 
 function official(){
-  const u = user(); let level = u.level;
+  const u = user(); let level = u.level === 'B2' ? 'B2' : 'B1';
   const draw = () => {
     app.innerHTML = `${header('Material oficial','inicio','c-off')}<main>
       <section class="panel"><p>Ejercicios de <b>British Council – LearnEnglish Teens</b> y <b>Cambridge</b>, con sus audios originales. Se abren en su web (necesitas internet). Al volver, anota abajo lo que has entendido.</p>
       <a class="btn primary" target="_blank" rel="noopener" href="${window.CAMBRIDGE_URL}">🎓 Preparación oficial Cambridge B1 for Schools</a></section>
-      <div class="tabs">${['A2','B1'].map(l => `<button data-l="${l}" class="${l === level ? 'on' : ''}">${l}</button>`).join('')}</div>
-      ${['listening','reading','writing'].map(s => `<h2 class="sec">${SKILLS[s].icon} ${SKILLS[s].title}</h2><div class="items">${window.OFFICIAL.filter(o => o.skill === s && o.level === level).map(o =>
+      <div class="tabs">${['B1','B2'].map(l => `<button data-l="${l}" class="${l === level ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${['listening','reading','writing'].filter(s => window.OFFICIAL.some(o => o.skill === s && o.level === level)).map(s => `<h2 class="sec">${SKILLS[s].icon} ${SKILLS[s].title}</h2><div class="items">${window.OFFICIAL.filter(o => o.skill === s && o.level === level).map(o =>
         `<a class="item" target="_blank" rel="noopener" href="${o.url}"><span class="ico">${SKILLS[s].icon}</span><div><b>${esc(o.title)}</b><small>British Council · ${o.level}</small></div><em>Abrir ↗</em></a>`).join('')}</div>`).join('')}
       <section class="panel"><h3>🗒️ Mi cuaderno de escucha</h3><p class="hint">What was it about? Write 3 things you understood and 3 new words.</p>
       <textarea id="notes" rows="7" lang="en">${esc(u.drafts.notes || '')}</textarea></section></main>`;
@@ -340,7 +358,10 @@ function parents(){
   }
   app.innerHTML = `${header('Zona de padres','perfiles')}<main>
     <section class="panel"><h3>👧 Perfiles</h3>${db.users.map((u,i) => `<div class="row"><select data-av="${i}">${['🦊','🐼','🦄','🐯','🐨','🐙','🦋','🌸'].map(a => `<option ${a === u.avatar ? 'selected' : ''}>${a}</option>`).join('')}</select>
-      <input data-name="${i}" value="${esc(u.name)}" maxlength="20" aria-label="Nombre"><select data-lvl="${i}"><option value="B1" ${u.level === 'B1' ? 'selected' : ''}>4º ESO · B1</option><option value="A2" ${u.level === 'A2' ? 'selected' : ''}>2º ESO · A2+</option></select></div>`).join('')}</section>
+      <input data-name="${i}" value="${esc(u.name)}" maxlength="20" aria-label="Nombre"><select data-lvl="${i}" aria-label="Nivel">${['ALL', ...LEVELS].map(l => `<option value="${l}" ${u.level === l ? 'selected' : ''}>${l === 'ALL' ? 'Todos' : l}</option>`).join('')}</select></div>`).join('')}</section>
+    <section class="panel"><h3>🔄 Ejercicios nuevos</h3><p>Ahora está la <b>tanda ${db.pack}</b>. Cada tanda nueva trae 51 listening, 51 reading y 51 writing con otros temas. Las anteriores se conservan.</p>
+      <p class="hint">Los writing son gratis. Los listening y reading nuevos los escribe la IA al abrir cada uno: necesitan la clave de abajo y cuestan unos céntimos cada uno. La tanda se crea solo en este dispositivo.</p>
+      <button class="btn primary" id="newpack">Crear tanda nueva</button></section>
     <section class="panel"><h3>📊 Progreso en este dispositivo</h3>${db.users.map(u => {
       const row = (k) => { const v = Object.entries(u.done).filter(([id]) => id[0] === k).map(([,d]) => d.best); return v.length ? `${v.length} hechos, media ${Math.round(v.reduce((a,b) => a + b, 0) / v.length)}%` : 'sin empezar'; };
       return `<p><b>${esc(u.name)}</b> · 🔥 ${streak(u)} días<br>🎧 ${row('l')} · 📖 ${row('r')} · ✍️ ${row('w')}</p>`; }).join('')}</section>
@@ -351,12 +372,33 @@ function parents(){
       <div class="actions"><button class="btn primary" id="savekey">Guardar</button><button class="btn" id="delkey">Quitar clave</button></div></section>
     <section class="panel"><h3>🔒 Privacidad</h3><p>No hay registro ni publicidad. El progreso se guarda en el dispositivo. Sin clave de IA, los writing se envían a <b>languagetool.org</b> para revisar la gramática: que no escriban apellidos, direcciones ni teléfonos.</p>
       <button class="btn danger" id="reset">Borrar todo el progreso</button></section></main>`;
+  $('#newpack').onclick = () => {
+    if (!confirm(db.apiKey ? '¿Crear otros 51 ejercicios de cada tipo?' : 'Sin clave de IA solo podrán hacer los writing nuevos; los listening y reading nuevos no se abrirán hasta que la pongas. ¿Crear la tanda?')) return;
+    const n = Math.max(1, ...db.packs.map(p => p.n)) + 1;
+    db.packs.push(createPack(n)); db.pack = n; save(); parents(); toast('¡Tanda ' + n + ' creada!');
+  };
   $$('[data-name]').forEach(i => i.onchange = () => { db.users[i.dataset.name].name = i.value.trim() || 'Alumna'; save(); });
   $$('[data-av]').forEach(i => i.onchange = () => { db.users[i.dataset.av].avatar = i.value; save(); });
   $$('[data-lvl]').forEach(i => i.onchange = () => { db.users[i.dataset.lvl].level = i.value; save(); });
   $('#savekey').onclick = () => { db.apiKey = $('#key').value.trim(); save(); toast(db.apiKey ? 'Clave guardada.' : 'No hay clave.'); };
   $('#delkey').onclick = () => { db.apiKey = ''; $('#key').value = ''; save(); toast('Clave eliminada.'); };
   $('#reset').onclick = () => { if (confirm('¿Borrar estrellas, redacciones y borradores de las dos?')) { db.users.forEach(u => Object.assign(u, {done:{}, drafts:{}, writings:[], days:[]})); save(); parents(); } };
+}
+
+/* ---------- Ejercicio nuevo escrito por la IA ---------- */
+const pending = {};
+function create(skill, stub){
+  app.innerHTML = `${header(stub.title, skill, SKILLS[skill].cls)}<main><section class="panel score"><div class="face">✨</div>
+    <h3 id="msg">Creando tu ejercicio…</h3><p id="why">Puede tardar un minuto.</p><button class="btn primary" id="retry" hidden>Reintentar</button></section></main>`;
+  const msg = $('#msg'), why = $('#why'), retry = $('#retry');
+  const fail = (title, text, again) => { msg.textContent = title; why.textContent = text; retry.hidden = !again; };
+  if (!db.apiKey) return fail('Falta la clave de la IA', 'Pide a un adulto que la ponga en la Zona de padres, o elige otra tanda.', false);
+  retry.onclick = route;
+  // Si se sale y se vuelve a entrar, se reutiliza la misma petición para no pagar dos veces.
+  pending[stub.id] = pending[stub.id] || Correct.aiExercise(db.apiKey, skill, stub.level, stub.topic)
+    .then(r => { db.generated[stub.id] = Object.assign({}, stub, r); save(); })
+    .finally(() => delete pending[stub.id]);
+  pending[stub.id].then(() => { if (msg.isConnected) route(); }, e => { if (msg.isConnected) fail('No se ha podido crear', e.message, true); });
 }
 
 /* ---------- Navegación ---------- */
@@ -368,7 +410,8 @@ function route(){
   if (page === 'padres') return parents();
   if (page !== 'perfiles' && !user()) return profiles();
   if (SKILLS[page]) {
-    const item = id && SKILLS[page].data().find(x => x.id === id);
+    const item = id && (db.generated[id] || findItem(page, id));
+    if (item && item.gen && !db.generated[id]) return create(page, item);
     return item ? ({listening, reading, writing})[page](item) : list(page);
   }
   if (page === 'inicio') return home();
