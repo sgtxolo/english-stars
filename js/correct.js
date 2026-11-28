@@ -92,13 +92,13 @@ C.aiExercise = async (apiKey, skill, level, topic) => {
   const listening = skill === 'listening';
   const schema = obj(listening ? Object.assign({intro:str, speakers:arr(obj({name:str, gender:{type:'string', enum:['f','m']}})), lines:arr(obj({speaker:str, text:str}))}, base)
     : Object.assign({paragraphs:arr(str)}, base));
-  const size = {'B1':listening ? '130-170' : '150-200', 'B1+':listening ? '170-220' : '190-240', 'B2':listening ? '200-260' : '230-300'}[level];
+  const size = {'B1':listening ? '220-280' : '150-200', 'B1+':listening ? '260-320' : '190-240', 'B2':listening ? '300-380' : '230-300'}[level];
   const r = await askClaude(apiKey,
     'Creas ejercicios originales de comprensión en inglés para alumnas de la ESO, al estilo de los exámenes de Cambridge. Contenido apropiado para menores; no copies textos existentes.',
     `Crea un ejercicio de ${skill} de nivel ${level} sobre: "${topic}". Extensión: ${size} palabras. ` +
     (listening ? 'Un monólogo o un diálogo de una o dos personas, con frases naturales para leer en voz alta (escribe "Mr" y "Mrs" sin punto). "intro" es una frase en inglés que presenta el audio. ' : 'Entre 3 y 5 párrafos. ') +
-    'Incluye 3 preguntas tipo test (con explicación en español) y 2 abiertas, contestables solo con el texto. En "keywords" pon las ideas clave en minúsculas: grupos separados por ";" y sinónimos de cada grupo separados por "|".', schema);
-  if (!r.mc.length || !r.open.length || !(listening ? r.lines.length : r.paragraphs.length)) throw new Error('El ejercicio ha llegado incompleto. Inténtalo otra vez.');
+    `Incluye exactamente ${listening ? 10 : 3} preguntas tipo test (con explicación en español) y ${listening ? 5 : 2} abiertas` + ', contestables solo con el texto. En "keywords" pon las ideas clave en minúsculas: grupos separados por ";" y sinónimos de cada grupo separados por "|".', schema);
+  if (r.mc.length < (listening ? 10 : 3) || r.open.length < (listening ? 5 : 2) || !(listening ? r.lines.length : r.paragraphs.length)) throw new Error('El ejercicio ha llegado incompleto. Inténtalo otra vez.');
   const item = {level, title:r.title, es:r.title_es, mc:r.mc.map(q => [q.question, q.correct, q.wrong1, q.wrong2, q.explanation_es]),
     open:r.open.map(q => [q.question, q.model_answer, q.keywords])};
   if (listening) {
